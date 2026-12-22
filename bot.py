@@ -1,14 +1,10 @@
 import asyncio
-import json
 import logging
 import os
-from logging.handlers import RotatingFileHandler
-from pathlib import Path
 
 import discord
 from discord.ext import tasks
 
-ROOT = Path(__file__).resolve().parent
 log = logging.getLogger('voice_bot')
 
 
@@ -56,23 +52,15 @@ class VoiceBot(discord.Client):
 
 
 def main():
-    handlers = [logging.StreamHandler()]
-    if not os.getenv('DISCORD_BOT_TOKEN'):
-        handlers.insert(0, RotatingFileHandler(ROOT / 'bot.log', maxBytes=2_000_000, backupCount=3))
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s',
-                        handlers=handlers)
+                        handlers=[logging.StreamHandler()])
     try:
-        if os.getenv('DISCORD_BOT_TOKEN'):
-            token = os.environ['DISCORD_BOT_TOKEN'].strip()
-            channel_id = int(os.environ['DISCORD_VOICE_CHANNEL_ID'])
-        else:
-            config = json.loads((ROOT / 'config.json').read_text(encoding='utf-8-sig'))
-            token = config['token'].strip()
-            channel_id = int(config['channel_id'])
+        token = os.environ['DISCORD_BOT_TOKEN'].strip()
+        channel_id = int(os.environ['DISCORD_VOICE_CHANNEL_ID'])
         if not token or token == 'PASTE_BOT_TOKEN_HERE' or channel_id <= 0:
             raise ValueError('Missing configuration')
-    except (OSError, ValueError, KeyError):
-        log.error('Set DISCORD_BOT_TOKEN and DISCORD_VOICE_CHANNEL_ID, or run configure.ps1 for local setup.')
+    except (ValueError, KeyError):
+        log.error('Railway needs service variables DISCORD_BOT_TOKEN and DISCORD_VOICE_CHANNEL_ID.')
         return 2
     try:
         VoiceBot(channel_id).run(token, reconnect=True, log_handler=None)
