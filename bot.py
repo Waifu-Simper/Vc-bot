@@ -6,6 +6,7 @@ import discord
 from discord.ext import tasks
 
 log = logging.getLogger('voice_bot')
+RECONNECT_GRACE_SECONDS = 30
 
 
 class VoiceBot(discord.Client):
@@ -15,6 +16,8 @@ class VoiceBot(discord.Client):
         intents.voice_states = True
         super().__init__(intents=intents)
         self.channel_id = channel_id
+        self.disconnected_voice = None
+        self.disconnected_since = None
 
     async def setup_hook(self):
         self.keep_connected.start()
@@ -23,7 +26,7 @@ class VoiceBot(discord.Client):
         self.keep_connected.cancel()
         await super().close()
 
-    @tasks.loop(seconds=60)
+    @tasks.loop(seconds=10)
     async def keep_connected(self):
         await self.wait_until_ready()
         try:
@@ -37,15 +40,28 @@ class VoiceBot(discord.Client):
                 return
             voice = channel.guild.voice_client
             if voice and voice.is_connected():
+                self.disconnected_voice = None
+                self.disconnected_since = None
                 if voice.channel.id != channel.id:
                     await voice.move_to(channel)
                 return
             if voice:
+                now = asyncio.get_running_loop().time()
+                if self.disconnected_voice is not voice:
+                    self.disconnected_voice = voice
+                    self.disconnected_since = now
+                    log.warning('Voice connection interrupted; allowing Discord to resume it.')
+                    return
+                if now - self.disconnected_since < RECONNECT_GRACE_SECONDS:
+                    return
+                log.warning('Voice connection did not resume; starting a fresh connection.')
                 await voice.disconnect(force=True)
+            self.disconnected_voice = None
+            self.disconnected_since = None
             await channel.connect(reconnect=True, timeout=30, self_deaf=True, self_mute=True)
             log.info('Connected to voice channel %s', channel.id)
         except (discord.DiscordException, OSError, asyncio.TimeoutError):
-            log.exception('Voice connection failed; retrying in 60 seconds.')
+            log.exception('Voice connection failed; retrying in 10 seconds.')
 
     async def on_ready(self):
         log.info('Logged in as %s', self.user)
