@@ -2,3 +2,4 @@
 !Dockerfile
 !requirements-lock.txt
 !bot.py
+!patch_voice_resume.py
