@@ -4,9 +4,59 @@ import os
 
 import discord
 from discord.ext import tasks
+from discord.gateway import DiscordVoiceWebSocket
+from discord.voice_state import ConnectionFlowState, VoiceConnectionState
 
 log = logging.getLogger('voice_bot')
 RECONNECT_GRACE_SECONDS = 30
+
+
+class ResumeVoiceConnectionState(VoiceConnectionState):
+    async def _connect(self, reconnect, timeout, self_deaf, self_mute, resume):
+        if not resume:
+            return await super()._connect(reconnect, timeout, self_deaf, self_mute, resume)
+
+        # A voice Resume reopens only the voice WebSocket. Repeating the normal
+        # voice state and UDP handshake leaves the session waiting for updates
+        # that Discord does not send during Resume.
+        previous_ws = self.ws
+        resumed = asyncio.Event()
+        new_ws = None
+
+        async def resume_hook(ws, message):
+            if self.hook:
+                await self.hook(ws, message)
+            if message['op'] == ws.RESUMED:
+                resumed.set()
+
+        try:
+            new_ws = await DiscordVoiceWebSocket.from_connection_state(
+                self, resume=True, hook=resume_hook, seq_ack=previous_ws.seq_ack
+            )
+            async with asyncio.timeout(10):
+                while not resumed.is_set():
+                    await new_ws.poll_event()
+        except Exception as exc:
+            if new_ws is not None:
+                try:
+                    await new_ws.close()
+                except Exception:
+                    log.debug('Could not close the failed voice WebSocket.', exc_info=True)
+            log.warning('Voice Resume failed (%s); a fresh connection is required.', type(exc).__name__)
+            raise asyncio.TimeoutError from exc
+
+        self.ws = new_ws
+        self.state = ConnectionFlowState.connected
+        try:
+            await previous_ws.close()
+        except Exception:
+            log.debug('Could not close the previous voice WebSocket.', exc_info=True)
+        log.info('Voice WebSocket resumed without leaving the channel.')
+
+
+class ResumeVoiceClient(discord.VoiceClient):
+    def create_connection_state(self):
+        return ResumeVoiceConnectionState(self)
 
 
 class VoiceBot(discord.Client):
@@ -58,7 +108,8 @@ class VoiceBot(discord.Client):
                 await voice.disconnect(force=True)
             self.disconnected_voice = None
             self.disconnected_since = None
-            await channel.connect(reconnect=True, timeout=30, self_deaf=True, self_mute=True)
+            await channel.connect(cls=ResumeVoiceClient, reconnect=True, timeout=30,
+                                  self_deaf=True, self_mute=True)
             log.info('Connected to voice channel %s', channel.id)
         except (discord.DiscordException, OSError, asyncio.TimeoutError):
             log.exception('Voice connection failed; retrying in 10 seconds.')

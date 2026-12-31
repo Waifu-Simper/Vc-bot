@@ -11,10 +11,10 @@ Do not add an HTTP domain. Keep one replica. The Dockerfile starts the bot and l
 
 Railway Free has $5 of monthly usage. An active Discord WebSocket can keep the service awake, but usage may exhaust the credit. Check Railway's usage dashboard during the first week.
 
-The image applies `patch_voice_resume.py` to pinned discord.py 2.7.1. If the
-voice WebSocket closes abnormally with code 1006, the bot tries Discord's
-voice Resume flow before leaving and rejoining the channel. A successful
-resume should preserve the voice session timer. If Discord rejects the
-resume, the library falls back to a fresh connection and the timer can reset.
-The build fails if the pinned library version or the patched branch changes,
-so the patch is reviewed when discord.py is upgraded.
+The image applies `patch_voice_resume.py` to pinned discord.py 2.7.1 so a
+voice WebSocket close with code 1006 enters the Resume path. `bot.py` opens a
+new voice WebSocket and waits for Discord's Resumed response without repeating
+the voice state or UDP handshake. If Discord accepts it, the voice session
+timer should continue. If Discord rejects it, the bot reconnects and the
+timer can reset. The build fails if the pinned library version or patched
+branch changes, so the patch is reviewed when discord.py is upgraded.
